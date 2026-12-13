@@ -24,6 +24,8 @@
 #define SECTION_BOOKMARKS 1
 #define NUM_SECTIONS 2
 
+static const NSUInteger MaxConnectionFileSize = 1024 * 1024;
+
 @interface BookmarkListController () <UIDocumentPickerDelegate>
 #pragma mark misc functions
 - (void)performSearch:(NSString *)searchText;
@@ -737,24 +739,48 @@
     didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
 {
 	NSURL *url = [urls firstObject];
-	NSData *data = nil;
-	if ([[[url pathExtension] lowercaseString] isEqualToString:@"rdp"])
-	{
-		BOOL accessing = [url startAccessingSecurityScopedResource];
-		NSFileCoordinator *coordinator = [[[NSFileCoordinator alloc]
-		    initWithFilePresenter:nil] autorelease];
-		__block NSData *fileData = nil;
-		[coordinator coordinateReadingItemAtURL:url
-		                               options:0
-		                                 error:NULL
-		                            byAccessor:^(NSURL *fileURL) {
-			                            fileData = [[NSData alloc] initWithContentsOfURL:fileURL];
-		                            }];
-		if (accessing)
-			[url stopAccessingSecurityScopedResource];
-		data = [fileData autorelease];
-	}
+	UIBarButtonItem *importButton = [[self navigationItem] leftBarButtonItem];
+	[importButton setEnabled:NO];
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		@autoreleasepool
+		{
+			NSData *data = nil;
+			if ([[[url pathExtension] lowercaseString] isEqualToString:@"rdp"])
+			{
+				BOOL accessing = [url startAccessingSecurityScopedResource];
+				NSFileCoordinator *coordinator =
+				    [[[NSFileCoordinator alloc] initWithFilePresenter:nil] autorelease];
+				__block NSData *fileData = nil;
+				[coordinator coordinateReadingItemAtURL:url
+				                               options:0
+				                                 error:NULL
+				                            byAccessor:^(NSURL *fileURL) {
+					                            NSFileHandle *handle =
+					                                [NSFileHandle fileHandleForReadingFromURL:fileURL
+					                                                                     error:NULL];
+					                            fileData = [[handle readDataUpToLength:MaxConnectionFileSize + 1
+					                                                             error:NULL] retain];
+					                            [handle closeAndReturnError:NULL];
+				                            }];
+				if (accessing)
+					[url stopAccessingSecurityScopedResource];
+				if ([fileData length] <= MaxConnectionFileSize)
+					data = fileData;
 
+				[fileData autorelease];
+			}
+
+			dispatch_async(dispatch_get_main_queue(), ^{
+				[importButton setEnabled:YES];
+				if ([[self navigationController] topViewController] == self && [[self view] window])
+					[self openConnectionFileData:data];
+			});
+		}
+	});
+}
+
+- (void)openConnectionFileData:(NSData *)data
+{
 	RDPSession *session = [[[RDPSession alloc] initWithConnectionFileData:data] autorelease];
 	if (session)
 	{

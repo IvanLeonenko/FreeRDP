@@ -716,12 +716,12 @@ static BOOL freerdp_client_parse_rdp_file_integer(rdpFile* file, const char* nam
 	{
 		if (file->flags & RDP_FILE_FLAG_PARSE_INT_RELAXED)
 		{
-			WLog_WARN(TAG, "Integer option %s has invalid value %s, using default", name, value);
+			WLog_WARN(TAG, "Integer option %s has an invalid value, using default", name);
 			return TRUE;
 		}
 		else
 		{
-			WLog_ERR(TAG, "Failed to convert RDP file integer option %s [value=%s]", name, value);
+			WLog_ERR(TAG, "Failed to convert RDP file integer option %s", name);
 			return FALSE;
 		}
 	}
@@ -742,7 +742,7 @@ static BOOL freerdp_client_rdp_file_set_string(rdpFile* file, const char* name, 
 	LPSTR* targetValue = nullptr;
 	rdpFileLine* line = nullptr;
 #ifdef DEBUG_CLIENT_FILE
-	WLog_DBG(TAG, "%s:s:%s", name, value);
+	WLog_DBG(TAG, "RDP file string option %s", name);
 #endif
 
 	if (!name || !value)
@@ -976,7 +976,7 @@ static BOOL parse_line(rdpFile* file, char* line, size_t length, rdp_file_fkt_pa
 	if (*type == 'b')
 	{
 		/* binary type */
-		WLog_ERR(TAG, "Unsupported RDP file binary option %s [value=%s]", name, value);
+		WLog_ERR(TAG, "Unsupported RDP file binary option %s", name);
 	}
 
 	return TRUE;
