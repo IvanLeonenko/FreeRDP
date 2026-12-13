@@ -43,6 +43,8 @@
 	UIImageView *_cursorImageView;
 	CGPoint _cursorPosition;
 	CGPoint _cursorHotspot;
+	NSTimer *_hardwareDeleteTimer;
+	int _hardwareDeleteKey;
 }
 
 - (void)configureMetal;
@@ -74,6 +76,8 @@
 @end
 
 @implementation RDPSessionView
+
+@synthesize hardwareKeyboardActive = _hardwareKeyboardActive;
 
 + (Class)layerClass
 {
@@ -286,6 +290,8 @@
 - (void)didMoveToWindow
 {
 	[super didMoveToWindow];
+	if (![self window])
+		[self stopHardwareDeleteRepeat];
 	[self scheduleRender];
 }
 
@@ -459,6 +465,33 @@ static int VKFromHIDUsage(UIKeyboardHIDUsage usage)
 	return _hardwareKeyboardActive;
 }
 
+- (void)setHardwareKeyboardActive:(BOOL)active
+{
+	if (!active)
+		[self stopHardwareDeleteRepeat];
+	_hardwareKeyboardActive = active;
+}
+
+- (BOOL)resignFirstResponder
+{
+	BOOL didResign = [super resignFirstResponder];
+	if (didResign)
+		[self stopHardwareDeleteRepeat];
+	return didResign;
+}
+
+- (void)stopHardwareDeleteRepeat
+{
+	[_hardwareDeleteTimer invalidate];
+	[_hardwareDeleteTimer release];
+	_hardwareDeleteTimer = nil;
+	if (_hardwareDeleteKey)
+	{
+		[[RDPKeyboard getSharedRDPKeyboard] sendVirtualKey:_hardwareDeleteKey up:YES];
+		_hardwareDeleteKey = 0;
+	}
+}
+
 - (void)handlePresses:(NSSet<UIPress *> *)presses up:(BOOL)up
 {
 	for (UIPress *press in presses)
@@ -468,8 +501,28 @@ static int VKFromHIDUsage(UIKeyboardHIDUsage usage)
 			continue;
 
 		int vk = VKFromHIDUsage(key.keyCode);
-		if (vk != 0)
-			[[RDPKeyboard getSharedRDPKeyboard] sendVirtualKey:vk up:up];
+		if (vk == 0)
+			continue;
+		if (vk == _hardwareDeleteKey)
+		{
+			if (up)
+				[self stopHardwareDeleteRepeat];
+			continue;
+		}
+
+		RDPKeyboard *keyboard = [RDPKeyboard getSharedRDPKeyboard];
+		[keyboard sendVirtualKey:vk up:up];
+		if (!up && !_hardwareDeleteKey && (vk == VK_BACK || vk == (VK_DELETE | KBDEXT)))
+		{
+			_hardwareDeleteKey = vk;
+			_hardwareDeleteTimer = [[NSTimer timerWithTimeInterval:0.08
+			                                               repeats:YES
+			                                                 block:^(NSTimer *timer) {
+				                                                 [keyboard sendVirtualKey:vk up:NO];
+			                                                 }] retain];
+			[_hardwareDeleteTimer setFireDate:[NSDate dateWithTimeIntervalSinceNow:0.4]];
+			[[NSRunLoop mainRunLoop] addTimer:_hardwareDeleteTimer forMode:NSRunLoopCommonModes];
+		}
 	}
 }
 
@@ -489,8 +542,18 @@ static int VKFromHIDUsage(UIKeyboardHIDUsage usage)
 		[super pressesEnded:presses withEvent:event];
 }
 
+- (void)pressesCancelled:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event
+{
+	if (_hardwareKeyboardActive)
+		[self handlePresses:presses up:YES];
+	else
+		[super pressesCancelled:presses withEvent:event];
+}
+
 - (void)dealloc
 {
+	[_hardwareDeleteTimer invalidate];
+	[_hardwareDeleteTimer release];
 	[_displayLinkTarget clearView];
 	[_displayLink invalidate];
 	[_displayLink release];

@@ -20,6 +20,8 @@
 
 @property(nonatomic, assign) BOOL hardwareKeyboardActive;
 
+- (void)stopHardwareDeleteRepeat;
+
 - (void)setSession:(RDPSession *)session;
 - (void)prepareForBitmapContextChange;
 - (void)setNeedsDisplayInRemoteRect:(CGRect)rect;

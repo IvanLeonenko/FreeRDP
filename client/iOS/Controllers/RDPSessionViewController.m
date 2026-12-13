@@ -400,6 +400,7 @@
 - (void)viewWillDisappear:(BOOL)animated
 {
 	[super viewWillDisappear:animated];
+	[_session_view stopHardwareDeleteRepeat];
 	if (_mouse_drag_active)
 		[self sendMouseButtonEvent:GetLeftMouseButtonClickEvent(NO)];
 	_mouse_drag_active = NO;
@@ -1131,6 +1132,7 @@
 
 - (void)applicationDidEnterBackground:(NSNotification *)notification
 {
+	[_session_view stopHardwareDeleteRepeat];
 	// keeps the connection alive for a short visit to another app
 	// after a longer one the session will reconnect
 	[self endBackgroundTask];
