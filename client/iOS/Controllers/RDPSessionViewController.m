@@ -10,22 +10,22 @@
 
 #import <QuartzCore/QuartzCore.h>
 #import <GameController/GameController.h>
-#import <objc/runtime.h>
 #import "RDPSessionViewController.h"
 #import "RDPSessionToolbar.h"
-#import "RDPOverlayStyle.h"
 #import "RDPKeyboard.h"
 #import "Utils.h"
 #import "Toast+UIView.h"
 #import "ConnectionParams.h"
 
-#define TOOLBAR_HEIGHT 44
-#define INPUT_MODE_TOOLBAR_WIDTH 80
+#define OVERLAY_BUTTON_SIZE 44.0
+#define OVERLAY_BUTTON_GAP 8.0
+#define OVERLAY_EDGE_MARGIN 4.0
 #define TOUCH_DRAG_THRESHOLD 4.0
 #define KEYBOARD_CURSOR_MARGIN 44.0
 
 @interface RDPSessionViewController (Private)
 - (void)showSessionToolbar:(BOOL)show;
+- (void)layoutSessionToolbar;
 - (void)initGestureRecognizers;
 - (void)suspendSession;
 - (void)fitSessionViewToViewport;
@@ -107,52 +107,39 @@
 	return self;
 }
 
+- (UIButton *)sessionOverlayButtonWithSymbol:(NSString *)symbol
+                                       label:(NSString *)label
+                                      action:(SEL)action
+{
+	UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+	[button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
+	[button setTintColor:[UIColor whiteColor]];
+	[button setBackgroundColor:[[UIColor blackColor] colorWithAlphaComponent:0.65]];
+	[[button layer] setCornerRadius:OVERLAY_BUTTON_SIZE / 2.0];
+	[button setAccessibilityLabel:label];
+	[button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+	[_session_toolbar addSubview:button];
+	return button;
+}
+
 // Implement loadView to create a view hierarchy programmatically, without using a nib.
 - (void)loadView
 {
 	// load default view and set background color and resizing mask
 	[super loadView];
 
-	// let pointer input pass through the session toolbar to the remote session
-	object_setClass(_session_toolbar, [RDPSessionToolbar class]);
-	[(RDPSessionToolbar *)_session_toolbar setPassthroughView:_session_scrollview];
-
-	RDPSessionToolbar *inputModeToolbar = [[[RDPSessionToolbar alloc]
-	    initWithFrame:CGRectMake(0, -TOOLBAR_HEIGHT, INPUT_MODE_TOOLBAR_WIDTH, TOOLBAR_HEIGHT)]
-	    autorelease];
-	_inputModeToolbar = inputModeToolbar;
-	[inputModeToolbar setPassthroughView:_session_scrollview];
-	[inputModeToolbar setBarStyle:[_session_toolbar barStyle]];
-	_inputModeButton = [UIButton buttonWithType:UIButtonTypeSystem];
-	[_inputModeButton setFrame:CGRectMake(0, 0, TOOLBAR_HEIGHT, TOOLBAR_HEIGHT)];
-	[_inputModeButton setTintColor:[UIColor whiteColor]];
-	[_inputModeButton setBackgroundColor:[[UIColor blackColor] colorWithAlphaComponent:0.65]];
-	[[_inputModeButton layer] setCornerRadius:TOOLBAR_HEIGHT / 2.0];
-	[_inputModeButton addTarget:self
-	                     action:@selector(toggleInputMode:)
-	           forControlEvents:UIControlEventTouchUpInside];
-	UIBarButtonItem *inputModeItem =
-	    [[[UIBarButtonItem alloc] initWithCustomView:_inputModeButton] autorelease];
-	[inputModeItem setWidth:TOOLBAR_HEIGHT];
-	[inputModeToolbar setItems:@[ inputModeItem ]];
-	[[self view] insertSubview:inputModeToolbar belowSubview:_session_toolbar];
-
-	if (RDPSupportLiquidGlass() == NO)
-	{
-		// before ios 26, the gray background has been displayed in toolbar
-		UIToolbarAppearance *appearance = [[[UIToolbarAppearance alloc] init] autorelease];
-
-		// set transparent background
-		[appearance configureWithTransparentBackground];
-		for (UIToolbar *toolbar in @[ _session_toolbar, _inputModeToolbar ])
-		{
-			[toolbar setStandardAppearance:appearance];
-			[toolbar setCompactAppearance:appearance];
-			[toolbar setScrollEdgeAppearance:appearance];
-			[toolbar setCompactScrollEdgeAppearance:appearance];
-		}
-	}
-
+	_session_toolbar = [[[RDPSessionToolbar alloc] initWithFrame:[[self view] bounds]] autorelease];
+	[_session_toolbar setAlpha:0.0];
+	_sessionKeyboardButton = [self sessionOverlayButtonWithSymbol:@"keyboard"
+	                                                       label:NSLocalizedString(@"Keyboard", nil)
+	                                                      action:@selector(toggleKeyboard:)];
+	_inputModeButton = [self sessionOverlayButtonWithSymbol:@"cursorarrow"
+	                                                  label:NSLocalizedString(@"Trackpad", nil)
+	                                                 action:@selector(toggleInputMode:)];
+	_disconnectButton = [self sessionOverlayButtonWithSymbol:@"nosign"
+	                                                  label:NSLocalizedString(@"Disconnect", nil)
+	                                                 action:@selector(disconnectSession:)];
+	[[self view] addSubview:_session_toolbar];
 	[self updateInputModeButton];
 
 	// init keyboard toolbar
@@ -177,9 +164,6 @@
 	// init gesture recognizers
 	[self initGestureRecognizers];
 
-	// hide session toolbar
-	[_session_toolbar
-	    setFrame:CGRectMake(0.0, -TOOLBAR_HEIGHT, [[self view] bounds].size.width, TOOLBAR_HEIGHT)];
 }
 
 // Implement viewDidLoad to do additional setup after loading the view, typically from a nib.
@@ -205,6 +189,7 @@
 - (void)viewDidLayoutSubviews
 {
 	[super viewDidLayoutSubviews];
+	[self layoutSessionToolbar];
 
 	CGRect viewportFrame = [self sessionViewportFrame];
 	[_session_scrollview setFrame:viewportFrame];
@@ -1484,32 +1469,33 @@
 	[_session_scrollview setContentOffset:offset animated:YES];
 }
 
+- (void)layoutSessionToolbar
+{
+	UIView *view = [self view];
+	[_session_toolbar setFrame:[view bounds]];
+	CGRect safeFrame = UIEdgeInsetsInsetRect([_session_toolbar bounds], [view safeAreaInsets]);
+	CGFloat left = CGRectGetMinX(safeFrame) + OVERLAY_EDGE_MARGIN;
+	CGFloat right = CGRectGetMaxX(safeFrame) - OVERLAY_EDGE_MARGIN - OVERLAY_BUTTON_SIZE;
+	CGFloat top = MAX(CGRectGetMinY(safeFrame) + OVERLAY_EDGE_MARGIN,
+	                  [self systemMinimumLayoutMargins].top);
+	[_sessionKeyboardButton setFrame:CGRectMake(left, top, OVERLAY_BUTTON_SIZE, OVERLAY_BUTTON_SIZE)];
+	[_inputModeButton setFrame:CGRectMake(left, top + OVERLAY_BUTTON_SIZE + OVERLAY_BUTTON_GAP,
+	                                     OVERLAY_BUTTON_SIZE, OVERLAY_BUTTON_SIZE)];
+	[_disconnectButton setFrame:CGRectMake(right, top, OVERLAY_BUTTON_SIZE, OVERLAY_BUTTON_SIZE)];
+}
+
 - (void)showSessionToolbar:(BOOL)show
 {
-	// already shown or hidden?
 	if (_session_toolbar_visible == show)
 		return;
 
-	// Offset by the safe-area insets so the toolbar/buttons are not hidden behind
-	// the status bar / notch / Dynamic Island on modern devices (and side notch
-	// in landscape).
-	UIEdgeInsets safe = [[self view] safeAreaInsets];
-	// devices without a notch (e.g. iPad) have no top inset once the status bar is hidden,
-	// so keep at least the system margin to the top edge
-	safe.top = MAX(safe.top, [self systemMinimumLayoutMargins].leading);
-	CGFloat toolbarWidth = [[self view] bounds].size.width - safe.left - safe.right;
-
-	CGFloat toolbarY = show ? safe.top : -2 * TOOLBAR_HEIGHT;
 	_session_toolbar_visible = show;
-	[UIView animateWithDuration:0.4
+	[_session_toolbar setUserInteractionEnabled:show];
+	[UIView animateWithDuration:0.2
 	                      delay:0.0
-	                    options:UIViewAnimationOptionCurveLinear
+	                    options:UIViewAnimationOptionBeginFromCurrentState
 	                 animations:^{
-		                 [_session_toolbar setFrame:CGRectMake(safe.left, toolbarY, toolbarWidth,
-		                                                       TOOLBAR_HEIGHT)];
-		                 [_inputModeToolbar setFrame:CGRectMake(safe.left, toolbarY + TOOLBAR_HEIGHT,
-		                                                         INPUT_MODE_TOOLBAR_WIDTH,
-		                                                         TOOLBAR_HEIGHT)];
+		                 [_session_toolbar setAlpha:show ? 1.0 : 0.0];
 	                 }
 	                 completion:nil];
 }

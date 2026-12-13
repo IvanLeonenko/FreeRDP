@@ -9,27 +9,15 @@
 
 @implementation RDPSessionToolbar
 
-@synthesize passthroughView = _passthroughView;
-
-- (BOOL)isPointerEvent:(UIEvent *)event
-{
-	// allTouches is not yet populated when hit-testing a press, so rely on signals
-	// that are valid at that point: hover events and a pressed pointer button. Finger
-	// touches report an empty button mask.
-	return ([event type] == UIEventTypeHover) || ([event buttonMask] != 0);
-}
-
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
 {
-	// only direct screen touches operate the toolbar; pointer input (hover and
-	// mouse/trackpad clicks) is redirected to the remote session underneath
-	if (event != nil && _passthroughView != nil && [self isPointerEvent:event])
-	{
-		CGPoint converted = [self convertPoint:point toView:_passthroughView];
-		return [_passthroughView hitTest:converted withEvent:event];
-	}
+	// A finger touch reports an empty button mask. Pointer events must reach the session
+	// even when the system cursor is over a control.
+	if (event && ([event type] == UIEventTypeHover || [event buttonMask] != 0))
+		return nil;
 
-	return [super hitTest:point withEvent:event];
+	UIView *hit = [super hitTest:point withEvent:event];
+	return hit == self ? nil : hit;
 }
 
 @end

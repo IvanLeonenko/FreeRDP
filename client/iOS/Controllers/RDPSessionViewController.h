@@ -28,8 +28,9 @@
 	IBOutlet RDPSessionView *_session_view;
 
 	// rdp session toolbar
-	IBOutlet UIToolbar *_session_toolbar;
-	UIToolbar *_inputModeToolbar;
+	UIView *_session_toolbar;
+	UIButton *_sessionKeyboardButton;
+	UIButton *_disconnectButton;
 	UIButton *_inputModeButton;
 	BOOL _session_toolbar_visible;
 

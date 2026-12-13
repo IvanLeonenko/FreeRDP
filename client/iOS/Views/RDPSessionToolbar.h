@@ -10,12 +10,8 @@
 
 #import <UIKit/UIKit.h>
 
-// Session toolbar that only reacts to direct touches. Mouse/trackpad pointer input is
-// redirected to passthroughView (the remote session) instead of hitting the toolbar.
-@interface RDPSessionToolbar : UIToolbar
-
-@property(nonatomic, assign) UIView *passthroughView;
-
+// The overlay handles finger touches on its buttons and lets all other input through.
+@interface RDPSessionToolbar : UIView
 @end
 
 #endif /* RDPSessionToolbar_h */
