@@ -21,6 +21,10 @@
 NSString *TSXSessionDidDisconnectNotification = @"TSXSessionDidDisconnect";
 NSString *TSXSessionDidFailToConnectNotification = @"TSXSessionDidFailToConnect";
 
+@interface RDPSession ()
+- (id)initWithBookmark:(ComputerBookmark *)bookmark connectionFileData:(NSData *)data;
+@end
+
 @interface RDPSession (Private)
 - (void)runSession;
 - (void)runSessionFinished:(NSNumber *)result;
@@ -42,6 +46,8 @@ NSString *TSXSessionDidFailToConnectNotification = @"TSXSessionDidFailToConnect"
 
 @synthesize delegate = _delegate, params = _params, toolbarVisible = _toolbar_visible,
             uiRequestCompleted = _ui_request_completed, bookmark = _bookmark;
+
+@synthesize importedConnection = _importedConnection, directTouchEnabled = _directTouchEnabled;
 
 + (void)initialize
 {
@@ -79,10 +85,29 @@ static void freeArguments(int argc, char **argv)
 	free(argv);
 }
 
-// Designated initializer.
 - (id)initWithBookmark:(ComputerBookmark *)bookmark
 {
+	return [self initWithBookmark:bookmark connectionFileData:nil];
+}
+
+- (id)initWithConnectionFileData:(NSData *)data
+{
+	if ([data length] == 0)
+	{
+		[self release];
+		return nil;
+	}
+
+	ComputerBookmark *bookmark = [[[ComputerBookmark alloc] initWithBaseDefaultParameters] autorelease];
+	[bookmark setLabel:NSLocalizedString(@"Imported Remote Desktop", nil)];
+	return [self initWithBookmark:bookmark connectionFileData:data];
+}
+
+// Designated initializer.
+- (id)initWithBookmark:(ComputerBookmark *)bookmark connectionFileData:(NSData *)data
+{
 	int status;
+	rdpSettings *settings;
 	char **argv = nullptr;
 	int argc = 0;
 
@@ -100,6 +125,10 @@ static void freeArguments(int argc, char **argv)
 	_toolbar_visible = YES;
 	_freerdp = ios_freerdp_new();
 	_ui_request_completed = [[NSCondition alloc] init];
+	_importedConnection = (data != nil);
+	if (!_freerdp)
+		goto out_free;
+	settings = _freerdp->context->settings;
 	BOOL connected_via_3g = ![bookmark conntectedViaWLAN];
 
 	if (!addArgument(&argc, &argv, "iFreeRDP"))
@@ -110,6 +139,27 @@ static void freeArguments(int argc, char **argv)
 
 	if (!addArgument(&argc, &argv, "/relax-order-checks"))
 		goto out_free;
+	if (_importedConnection)
+	{
+		if (!addArgument(&argc, &argv, "/cache:bitmap:on,persist:off") ||
+		    !addArgument(&argc, &argv, "/bpp:32") ||
+		    !addArgument(&argc, &argv, "/size:1920x1080") ||
+		    !addArgument(&argc, &argv, "/gfx:AVC444") ||
+		    !addArgument(&argc, &argv, "/network:auto") ||
+		    !addArgument(&argc, &argv, "/kbd:unicode:on") ||
+		    !addFlag(&argc, &argv, "auto-reconnect", FALSE))
+			goto out_free;
+
+		if (freerdp_client_settings_parse_connection_file_buffer(settings, [data bytes],
+		                                                         [data length]) != 0)
+			goto out_free;
+
+		const char *hostname = freerdp_settings_get_string(settings, FreeRDP_ServerHostname);
+		if (!hostname || !hostname[0])
+			goto out_free;
+		goto parse_arguments;
+	}
+
 	// Screen Size is set on connect (we need a valid delegate in case the user choose an automatic
 	// screen size)
 
@@ -267,11 +317,18 @@ static void freeArguments(int argc, char **argv)
 	if (!addArgument(&argc, &argv, "/auto-reconnect"))
 		goto out_free;
 
-	status =
-	    freerdp_client_settings_parse_command_line(_freerdp->context->settings, argc, argv, FALSE);
+parse_arguments:
+	status = freerdp_client_settings_parse_command_line(settings, argc, argv, FALSE);
 
 	if (0 != status)
 		goto out_free;
+
+	if (_importedConnection)
+	{
+		[_params setInt:freerdp_settings_get_uint32(settings, FreeRDP_DesktopWidth) forKey:@"width"];
+		[_params setInt:freerdp_settings_get_uint32(settings, FreeRDP_DesktopHeight) forKey:@"height"];
+		[_params setInt:freerdp_settings_get_uint32(settings, FreeRDP_ColorDepth) forKey:@"colors"];
+	}
 
 	freeArguments(argc, argv);
 	[self mfi]->session = self;

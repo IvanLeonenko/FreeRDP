@@ -29,6 +29,8 @@
 
 	// rdp session toolbar
 	IBOutlet UIToolbar *_session_toolbar;
+	UIToolbar *_inputModeToolbar;
+	UIButton *_inputModeButton;
 	BOOL _session_toolbar_visible;
 
 	// dummy text field used to display the keyboard
@@ -69,6 +71,7 @@
 	CGPoint _prev_long_press_position;
 	CGPoint _cursor_view_position;
 	CGPoint _last_mouse_pan_location;
+	CGPoint _last_drag_location;
 	BOOL _has_cursor_view_position;
 	BOOL _has_user_moved_cursor;
 	BOOL _mouse_pan_active;

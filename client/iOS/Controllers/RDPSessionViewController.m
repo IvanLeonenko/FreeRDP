@@ -20,6 +20,8 @@
 #import "ConnectionParams.h"
 
 #define TOOLBAR_HEIGHT 44
+#define INPUT_MODE_TOOLBAR_WIDTH 80
+#define TOUCH_DRAG_THRESHOLD 4.0
 #define KEYBOARD_CURSOR_MARGIN 44.0
 
 @interface RDPSessionViewController (Private)
@@ -114,6 +116,27 @@
 	// let pointer input pass through the session toolbar to the remote session
 	object_setClass(_session_toolbar, [RDPSessionToolbar class]);
 	[(RDPSessionToolbar *)_session_toolbar setPassthroughView:_session_scrollview];
+
+	RDPSessionToolbar *inputModeToolbar = [[[RDPSessionToolbar alloc]
+	    initWithFrame:CGRectMake(0, -TOOLBAR_HEIGHT, INPUT_MODE_TOOLBAR_WIDTH, TOOLBAR_HEIGHT)]
+	    autorelease];
+	_inputModeToolbar = inputModeToolbar;
+	[inputModeToolbar setPassthroughView:_session_scrollview];
+	[inputModeToolbar setBarStyle:[_session_toolbar barStyle]];
+	_inputModeButton = [UIButton buttonWithType:UIButtonTypeSystem];
+	[_inputModeButton setFrame:CGRectMake(0, 0, TOOLBAR_HEIGHT, TOOLBAR_HEIGHT)];
+	[_inputModeButton setTintColor:[UIColor whiteColor]];
+	[_inputModeButton setBackgroundColor:[[UIColor blackColor] colorWithAlphaComponent:0.65]];
+	[[_inputModeButton layer] setCornerRadius:TOOLBAR_HEIGHT / 2.0];
+	[_inputModeButton addTarget:self
+	                     action:@selector(toggleInputMode:)
+	           forControlEvents:UIControlEventTouchUpInside];
+	UIBarButtonItem *inputModeItem =
+	    [[[UIBarButtonItem alloc] initWithCustomView:_inputModeButton] autorelease];
+	[inputModeItem setWidth:TOOLBAR_HEIGHT];
+	[inputModeToolbar setItems:@[ inputModeItem ]];
+	[[self view] insertSubview:inputModeToolbar belowSubview:_session_toolbar];
+
 	if (RDPSupportLiquidGlass() == NO)
 	{
 		// before ios 26, the gray background has been displayed in toolbar
@@ -121,11 +144,16 @@
 
 		// set transparent background
 		[appearance configureWithTransparentBackground];
-		[_session_toolbar setStandardAppearance:appearance];
-		[_session_toolbar setCompactAppearance:appearance];
-		[_session_toolbar setScrollEdgeAppearance:appearance];
-		[_session_toolbar setCompactScrollEdgeAppearance:appearance];
+		for (UIToolbar *toolbar in @[ _session_toolbar, _inputModeToolbar ])
+		{
+			[toolbar setStandardAppearance:appearance];
+			[toolbar setCompactAppearance:appearance];
+			[toolbar setScrollEdgeAppearance:appearance];
+			[toolbar setCompactScrollEdgeAppearance:appearance];
+		}
 	}
+
+	[self updateInputModeButton];
 
 	// init keyboard toolbar
 	_keyboard_toolbar = [[RDPKeyboardToolbarView alloc] initWithTarget:self];
@@ -1015,10 +1043,33 @@
 #pragma mark -
 #pragma mark Gesture handlers
 
+- (void)updateInputModeButton
+{
+	BOOL direct = [_session directTouchEnabled];
+	UIImage *image = [UIImage systemImageNamed:direct ? @"hand.tap" : @"cursorarrow"];
+	[_inputModeButton setImage:image forState:UIControlStateNormal];
+	[_inputModeButton setTitle:image ? nil : (direct ? @"D" : @"T") forState:UIControlStateNormal];
+	[_inputModeButton setAccessibilityLabel:direct ? NSLocalizedString(@"Direct Touch", nil)
+	                                             : NSLocalizedString(@"Trackpad", nil)];
+	[_inputModeButton setAccessibilityHint:direct ? NSLocalizedString(@"Switch to trackpad mode", nil)
+	                                            : NSLocalizedString(@"Switch to Direct Touch", nil)];
+}
+
+- (IBAction)toggleInputMode:(id)sender
+{
+	[_session setDirectTouchEnabled:![_session directTouchEnabled]];
+	[self updateInputModeButton];
+}
+
 - (void)handleSingleTap:(UITapGestureRecognizer *)gesture
 {
-	if (_pointer_is_indirect)
-		[self moveCursorToSessionViewPosition:[gesture locationInView:_session_view]];
+	if (_pointer_is_indirect || [_session directTouchEnabled])
+	{
+		CGPoint position = [gesture locationInView:_session_view];
+		if (!_pointer_is_indirect && !CGRectContainsPoint([_session_view bounds], position))
+			return;
+		[self moveCursorToSessionViewPosition:position];
+	}
 	[self sendMouseButtonEvent:GetLeftMouseButtonClickEvent(YES)];
 	[self sendMouseButtonEvent:GetLeftMouseButtonClickEvent(NO)];
 }
@@ -1032,23 +1083,53 @@
 
 - (void)handleLongPress:(UILongPressGestureRecognizer *)gesture
 {
-	if ([gesture state] == UIGestureRecognizerStateBegan)
+	UIGestureRecognizerState state = [gesture state];
+	CGPoint location = [gesture locationInView:_session_scrollview];
+	BOOL direct = [_session directTouchEnabled];
+
+	if (state == UIGestureRecognizerStateBegan)
 	{
+		CGPoint position = [gesture locationInView:_session_view];
+		if (direct && !CGRectContainsPoint([_session_view bounds], position))
+			return;
 		_long_press_active = YES;
-		_mouse_drag_active = NO;
+		_last_drag_location = location;
+		if (direct)
+			[self moveCursorToSessionViewPosition:position];
+		return;
 	}
-	else if ([gesture state] == UIGestureRecognizerStateEnded ||
-	         [gesture state] == UIGestureRecognizerStateCancelled ||
-	         [gesture state] == UIGestureRecognizerStateFailed)
+	if (!_long_press_active)
+		return;
+
+	if (state == UIGestureRecognizerStateChanged || state == UIGestureRecognizerStateEnded)
+	{
+		CGPoint delta = CGPointMake(location.x - _last_drag_location.x,
+		                            location.y - _last_drag_location.y);
+		if (!_mouse_drag_active && hypot(delta.x, delta.y) >= TOUCH_DRAG_THRESHOLD)
+		{
+			[self sendMouseButtonEvent:GetLeftMouseButtonClickEvent(YES)];
+			_mouse_drag_active = YES;
+		}
+		if (_mouse_drag_active)
+		{
+			if (direct)
+				[self moveCursorToSessionViewPosition:[gesture locationInView:_session_view]];
+			else
+				[self moveCursorByViewportDelta:delta];
+			_last_drag_location = location;
+		}
+	}
+
+	if (state == UIGestureRecognizerStateEnded || state == UIGestureRecognizerStateCancelled ||
+	    state == UIGestureRecognizerStateFailed)
 	{
 		if (_mouse_drag_active)
 			[self sendMouseButtonEvent:GetLeftMouseButtonClickEvent(NO)];
-		else if ([gesture state] == UIGestureRecognizerStateEnded)
+		else if (state == UIGestureRecognizerStateEnded)
 		{
 			[self sendMouseButtonEvent:GetRightMouseButtonClickEvent(YES)];
 			[self sendMouseButtonEvent:GetRightMouseButtonClickEvent(NO)];
 		}
-
 		_mouse_drag_active = NO;
 		_long_press_active = NO;
 	}
@@ -1084,20 +1165,9 @@
 	{
 		_mouse_pan_active = YES;
 		_last_mouse_pan_location = location;
-		if (_long_press_active && !_mouse_drag_active)
-		{
-			[self sendMouseButtonEvent:GetLeftMouseButtonClickEvent(YES)];
-			_mouse_drag_active = YES;
-		}
 	}
 	else if ([gesture state] == UIGestureRecognizerStateChanged)
 	{
-		if (_long_press_active && !_mouse_drag_active)
-		{
-			[self sendMouseButtonEvent:GetLeftMouseButtonClickEvent(YES)];
-			_mouse_drag_active = YES;
-		}
-
 		CGPoint delta = CGPointMake(location.x - _last_mouse_pan_location.x,
 		                            location.y - _last_mouse_pan_location.y);
 		[self moveCursorByViewportDelta:delta];
@@ -1191,16 +1261,6 @@
 	return YES;
 }
 
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
-    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer
-{
-	BOOL panAndHold =
-	    ([gestureRecognizer isKindOfClass:[UIPanGestureRecognizer class]] &&
-	     [otherGestureRecognizer isKindOfClass:[UILongPressGestureRecognizer class]]) ||
-	    ([gestureRecognizer isKindOfClass:[UILongPressGestureRecognizer class]] &&
-	     [otherGestureRecognizer isKindOfClass:[UIPanGestureRecognizer class]]);
-	return panAndHold;
-}
 
 @end
 
@@ -1439,30 +1499,19 @@
 	safe.top = MAX(safe.top, [self systemMinimumLayoutMargins].leading);
 	CGFloat toolbarWidth = [[self view] bounds].size.width - safe.left - safe.right;
 
-	if (show)
-	{
-		[UIView animateWithDuration:0.4
-		                      delay:0.0
-		                    options:UIViewAnimationOptionCurveLinear
-		                 animations:^{
-			                 [_session_toolbar setFrame:CGRectMake(safe.left, safe.top,
-			                                                       toolbarWidth, TOOLBAR_HEIGHT)];
-		                 }
-		                 completion:nil];
-		_session_toolbar_visible = YES;
-	}
-	else
-	{
-		[UIView animateWithDuration:0.4
-		                      delay:0.0
-		                    options:UIViewAnimationOptionCurveLinear
-		                 animations:^{
-			                 [_session_toolbar setFrame:CGRectMake(safe.left, -TOOLBAR_HEIGHT,
-			                                                       toolbarWidth, TOOLBAR_HEIGHT)];
-		                 }
-		                 completion:nil];
-		_session_toolbar_visible = NO;
-	}
+	CGFloat toolbarY = show ? safe.top : -2 * TOOLBAR_HEIGHT;
+	_session_toolbar_visible = show;
+	[UIView animateWithDuration:0.4
+	                      delay:0.0
+	                    options:UIViewAnimationOptionCurveLinear
+	                 animations:^{
+		                 [_session_toolbar setFrame:CGRectMake(safe.left, toolbarY, toolbarWidth,
+		                                                       TOOLBAR_HEIGHT)];
+		                 [_inputModeToolbar setFrame:CGRectMake(safe.left, toolbarY + TOOLBAR_HEIGHT,
+		                                                         INPUT_MODE_TOOLBAR_WIDTH,
+		                                                         TOOLBAR_HEIGHT)];
+	                 }
+	                 completion:nil];
 }
 
 - (void)initGestureRecognizers
@@ -1529,6 +1578,7 @@
 	[single3FingersTapRecognizer setNumberOfTapsRequired:1];
 	[single3FingersTapRecognizer setNumberOfTouchesRequired:3];
 	[singleTapRecognizer requireGestureRecognizerToFail:longPressRecognizer];
+	[mousePanRecognizer requireGestureRecognizerToFail:longPressRecognizer];
 
 	// Reserve one finger for the mouse; two fingers still pan/zoom the viewport.
 	[[_session_scrollview panGestureRecognizer] setMinimumNumberOfTouches:2];

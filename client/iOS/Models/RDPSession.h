@@ -69,20 +69,25 @@ extern NSString *TSXSessionDidFailToConnectNotification;
 
 	// flag if the session is suspended
 	BOOL _suspended;
+	BOOL _importedConnection;
 
 	// flag that specifies whether the RDP toolbar is visible
 	BOOL _toolbar_visible;
+	BOOL _directTouchEnabled;
 }
 
 @property(readonly) ConnectionParams *params;
 @property(readonly) ComputerBookmark *bookmark;
+@property(readonly) BOOL importedConnection;
 @property(assign) id<RDPSessionDelegate> delegate;
 @property(assign) BOOL toolbarVisible;
+@property(nonatomic, assign) BOOL directTouchEnabled;
 @property(readonly) CGContextRef bitmapContext;
 @property(readonly) NSCondition *uiRequestCompleted;
 
 // initialize a new session with the given bookmark
 - (id)initWithBookmark:(ComputerBookmark *)bookmark;
+- (id)initWithConnectionFileData:(NSData *)data;
 
 #pragma mark - session control functions
 

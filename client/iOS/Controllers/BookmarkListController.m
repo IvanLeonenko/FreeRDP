@@ -15,6 +15,7 @@
 #import "Toast+UIView.h"
 #import "Reachability.h"
 #import "GlobalDefaults.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 // currently, session section is unused. so hide it
 #define SHOW_SESSIONS_SECTION 0
@@ -23,7 +24,7 @@
 #define SECTION_BOOKMARKS 1
 #define NUM_SECTIONS 2
 
-@interface BookmarkListController (Private)
+@interface BookmarkListController () <UIDocumentPickerDelegate>
 #pragma mark misc functions
 - (void)performSearch:(NSString *)searchText;
 - (void)askToSaveTemporaryBookmark;
@@ -100,6 +101,13 @@
 
 	// set edit button to allow bookmark list editing
 	[[self navigationItem] setRightBarButtonItem:[self editButtonItem]];
+
+	UIBarButtonItem *importButton = [[[UIBarButtonItem alloc]
+	    initWithTitle:NSLocalizedString(@"Open RDP File", nil)
+	            style:UIBarButtonItemStylePlain
+	           target:self
+	           action:@selector(openConnectionFile)] autorelease];
+	[[self navigationItem] setLeftBarButtonItem:importButton];
 
 	// set margin
 	[_tableView setPreservesSuperviewLayoutMargins:YES];
@@ -611,13 +619,8 @@
 		{
 			// create rdp session
 			RDPSession *session = [[[RDPSession alloc] initWithBookmark:bookmark] autorelease];
-			UIViewController *ctrl =
-			    [[[RDPSessionViewController alloc] initWithNibName:@"RDPSessionView"
-			                                                bundle:nil
-			                                               session:session] autorelease];
-			[ctrl setHidesBottomBarWhenPushed:YES];
-			[[self navigationController] pushViewController:ctrl animated:YES];
-			[_active_sessions addObject:session];
+			if (session)
+				[self showSession:session];
 		}
 	}
 }
@@ -718,6 +721,68 @@
 	[_tableView reloadData];
 }
 
+#pragma mark - RDP file import
+
+- (void)openConnectionFile
+{
+	UTType *fileType = [UTType typeWithFilenameExtension:@"rdp"];
+	UIDocumentPickerViewController *picker = [[[UIDocumentPickerViewController alloc]
+	    initForOpeningContentTypes:@[ fileType ?: UTTypeData ]
+	                         asCopy:NO] autorelease];
+	[picker setDelegate:self];
+	[self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller
+    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
+{
+	NSURL *url = [urls firstObject];
+	NSData *data = nil;
+	if ([[[url pathExtension] lowercaseString] isEqualToString:@"rdp"])
+	{
+		BOOL accessing = [url startAccessingSecurityScopedResource];
+		NSFileCoordinator *coordinator = [[[NSFileCoordinator alloc]
+		    initWithFilePresenter:nil] autorelease];
+		__block NSData *fileData = nil;
+		[coordinator coordinateReadingItemAtURL:url
+		                               options:0
+		                                 error:NULL
+		                            byAccessor:^(NSURL *fileURL) {
+			                            fileData = [[NSData alloc] initWithContentsOfURL:fileURL];
+		                            }];
+		if (accessing)
+			[url stopAccessingSecurityScopedResource];
+		data = [fileData autorelease];
+	}
+
+	RDPSession *session = [[[RDPSession alloc] initWithConnectionFileData:data] autorelease];
+	if (session)
+	{
+		[self showSession:session];
+		return;
+	}
+
+	UIAlertController *alert = [UIAlertController
+	    alertControllerWithTitle:NSLocalizedString(@"Couldn’t Open RDP File", nil)
+	                     message:NSLocalizedString(@"Choose a valid .rdp file from your remote desktop portal.", nil)
+	              preferredStyle:UIAlertControllerStyleAlert];
+	[alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", nil)
+	                                         style:UIAlertActionStyleDefault
+	                                       handler:nil]];
+	[self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)showSession:(RDPSession *)session
+{
+	UIViewController *controller =
+	    [[[RDPSessionViewController alloc] initWithNibName:@"RDPSessionView"
+	                                                bundle:nil
+	                                               session:session] autorelease];
+	[controller setHidesBottomBarWhenPushed:YES];
+	[[self navigationController] pushViewController:controller animated:YES];
+	[_active_sessions addObject:session];
+}
+
 #pragma mark - Session handling
 
 // session was added
@@ -734,7 +799,7 @@
 
 	// if session's bookmark is not in the bookmark list ask the user if he wants to add it
 	// (this happens if the session is created using the quick connect feature)
-	if (![_manual_bookmarks containsObject:[session bookmark]])
+	if (![session importedConnection] && ![_manual_bookmarks containsObject:[session bookmark]])
 	{
 		if (_temporary_bookmark)
 			[_temporary_bookmark release];
