@@ -333,6 +333,8 @@ add_custom_command(
     ${CMAKE_CURRENT_SOURCE_DIR}/cmake/FixupBundle.cmake
 )
 
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/iFreeRDP.plist.in")
+
 set_target_properties(
   ${PROJECT_NAME}
   PROPERTIES # FOLDER "Client/iOS"

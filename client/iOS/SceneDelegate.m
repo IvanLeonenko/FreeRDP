@@ -56,6 +56,52 @@
 
 	[_window setRootViewController:tabBarController];
 	[_window makeKeyAndVisible];
+
+	if ([[connectionOptions URLContexts] count] > 0)
+	{
+		NSSet<UIOpenURLContext *> *contexts = [connectionOptions URLContexts];
+		dispatch_async(dispatch_get_main_queue(), ^{
+			[self scene:scene openURLContexts:contexts];
+		});
+	}
+}
+
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts
+{
+	for (UIOpenURLContext *context in URLContexts)
+	{
+		NSURL *url = [context URL];
+		if (![url isFileURL] || ![[[url pathExtension] lowercaseString] isEqualToString:@"rdp"])
+			continue;
+
+		MainTabBarController *tabs = (MainTabBarController *)[_window rootViewController];
+		UINavigationController *navigation = (UINavigationController *)[[tabs viewControllers] firstObject];
+		BookmarkListController *bookmarks = (BookmarkListController *)[[navigation viewControllers] firstObject];
+		if (!bookmarks)
+			return;
+
+		[tabs setSelectedViewController:navigation];
+		UIViewController *presenter = [navigation visibleViewController];
+		while ([presenter presentedViewController])
+			presenter = [presenter presentedViewController];
+
+		if (presenter == bookmarks)
+		{
+			[bookmarks openConnectionFileAtURL:url];
+		}
+		else if (presenter && ![presenter isKindOfClass:[UIAlertController class]])
+		{
+			UIAlertController *alert = [UIAlertController
+			    alertControllerWithTitle:NSLocalizedString(@"RDP File Ready to Open", nil)
+			                     message:NSLocalizedString(@"Return to the connections list, then open the RDP file again.", nil)
+			              preferredStyle:UIAlertControllerStyleAlert];
+			[alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", nil)
+			                                         style:UIAlertActionStyleDefault
+			                                       handler:nil]];
+			[presenter presentViewController:alert animated:YES completion:nil];
+		}
+		return;
+	}
 }
 
 - (void)dealloc

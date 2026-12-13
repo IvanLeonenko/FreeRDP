@@ -738,7 +738,15 @@ static const NSUInteger MaxConnectionFileSize = 1024 * 1024;
 - (void)documentPicker:(UIDocumentPickerViewController *)controller
     didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
 {
-	NSURL *url = [urls firstObject];
+	[self openConnectionFileAtURL:[urls firstObject]];
+}
+
+- (void)openConnectionFileAtURL:(NSURL *)url
+{
+	if (_openingConnectionFile || ![url isFileURL])
+		return;
+
+	_openingConnectionFile = YES;
 	UIBarButtonItem *importButton = [[self navigationItem] leftBarButtonItem];
 	[importButton setEnabled:NO];
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -771,6 +779,7 @@ static const NSUInteger MaxConnectionFileSize = 1024 * 1024;
 			}
 
 			dispatch_async(dispatch_get_main_queue(), ^{
+				self->_openingConnectionFile = NO;
 				[importButton setEnabled:YES];
 				if ([[self navigationController] topViewController] == self && [[self view] window])
 					[self openConnectionFileData:data];

@@ -41,10 +41,13 @@
 	// temporary bookmark when asking if the user wants to store a bookmark for a session initiated
 	// by a quick connect
 	ComputerBookmark *_temporary_bookmark;
+	BOOL _openingConnectionFile;
 }
 
 @property(nonatomic, retain) IBOutlet UISearchBar *searchBar;
 @property(nonatomic, retain) IBOutlet UITableView *tableView;
 @property(nonatomic, retain) IBOutlet SessionTableCell *sessTableCell;
+
+- (void)openConnectionFileAtURL:(NSURL *)url;
 
 @end
