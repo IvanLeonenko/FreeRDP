@@ -14,6 +14,8 @@
 // index of the keys in _key_buttons
 enum
 {
+	ACCESSORY_KEY_BACKSPACE,
+	ACCESSORY_KEY_COMPOSE,
 	ACCESSORY_KEY_WIN,
 	ACCESSORY_KEY_ESC,
 	ACCESSORY_KEY_SHIFT,
@@ -65,12 +67,13 @@ static const RDPKeyboardToolbarMetrics *RDPGetKeyboardToolbarMetrics(void)
 @end
 
 @interface RDPKeyboardToolbarView (Private)
-- (void)addKeyWithTitle:(NSString *)title
+- (UIButton *)addKeyWithTitle:(NSString *)title
                   image:(UIImage *)image
      accessibilityLabel:(NSString *)label
                  target:(id)target
                  action:(SEL)action;
 - (void)updateFadeMask;
+- (void)stopRepeatingBackspace;
 @end
 
 @implementation RDPKeyboardToolbarView
@@ -105,7 +108,22 @@ static const RDPKeyboardToolbarMetrics *RDPGetKeyboardToolbarMetrics(void)
 		const RDPKeyboardToolbarMetrics *metrics = RDPGetKeyboardToolbarMetrics();
 		_key_buttons = [[NSMutableArray alloc] initWithCapacity:ACCESSORY_KEY_COUNT];
 
-		// buttons
+		UIButton *backspace = [self addKeyWithTitle:nil
+		                                     image:[UIImage systemImageNamed:@"delete.left"]
+		                        accessibilityLabel:NSLocalizedString(@"Remote Backspace", nil)
+		                                    target:target
+		                                    action:@selector(pressRemoteBackspace:)];
+		[backspace setAccessibilityHint:NSLocalizedString(@"Hold to repeat", nil)];
+		UILongPressGestureRecognizer *hold = [[[UILongPressGestureRecognizer alloc]
+		    initWithTarget:self action:@selector(holdBackspace:)] autorelease];
+		[hold setMinimumPressDuration:0.4];
+		[backspace addGestureRecognizer:hold];
+
+		[self addKeyWithTitle:nil
+		                 image:[UIImage systemImageNamed:@"square.and.pencil"]
+		    accessibilityLabel:NSLocalizedString(@"Compose and Send", nil)
+		                target:target
+		                action:@selector(showCompose:)];
 		[self addKeyWithTitle:nil
 		                 image:RDPWindowsLogoImage(metrics->logoSize)
 		    accessibilityLabel:NSLocalizedString(@"Windows", @"Windows key")
@@ -173,6 +191,7 @@ static const RDPKeyboardToolbarMetrics *RDPGetKeyboardToolbarMetrics(void)
 
 - (void)dealloc
 {
+	[self stopRepeatingBackspace];
 	[_bar release];
 	[_background release];
 	[_keys_container release];
@@ -183,6 +202,51 @@ static const RDPKeyboardToolbarMetrics *RDPGetKeyboardToolbarMetrics(void)
 	[_divider release];
 	[_toggle_button release];
 	[super dealloc];
+}
+
+- (void)didMoveToWindow
+{
+	[super didMoveToWindow];
+	if (![self window])
+		[self stopRepeatingBackspace];
+}
+
+- (void)holdBackspace:(UILongPressGestureRecognizer *)gesture
+{
+	UIButton *button = (UIButton *)[gesture view];
+	switch ([gesture state])
+	{
+		case UIGestureRecognizerStateBegan:
+		{
+			[self stopRepeatingBackspace];
+			[button sendActionsForControlEvents:UIControlEventTouchUpInside];
+			_backspaceTimer = [[NSTimer timerWithTimeInterval:0.08
+			                                          repeats:YES
+			                                            block:^(NSTimer *timer) {
+				                                            [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+			                                            }] retain];
+			[[NSRunLoop mainRunLoop] addTimer:_backspaceTimer forMode:NSRunLoopCommonModes];
+			break;
+		}
+		case UIGestureRecognizerStateChanged:
+			if (!CGRectContainsPoint([button bounds], [gesture locationInView:button]))
+				[self stopRepeatingBackspace];
+			break;
+		case UIGestureRecognizerStateEnded:
+		case UIGestureRecognizerStateCancelled:
+		case UIGestureRecognizerStateFailed:
+			[self stopRepeatingBackspace];
+			break;
+		default:
+			break;
+	}
+}
+
+- (void)stopRepeatingBackspace
+{
+	[_backspaceTimer invalidate];
+	[_backspaceTimer release];
+	_backspaceTimer = nil;
 }
 
 - (CGSize)intrinsicContentSize
@@ -275,7 +339,7 @@ static const RDPKeyboardToolbarMetrics *RDPGetKeyboardToolbarMetrics(void)
 
 @implementation RDPKeyboardToolbarView (Private)
 
-- (void)addKeyWithTitle:(NSString *)title
+- (UIButton *)addKeyWithTitle:(NSString *)title
                   image:(UIImage *)image
      accessibilityLabel:(NSString *)label
                  target:(id)target
@@ -289,6 +353,7 @@ static const RDPKeyboardToolbarMetrics *RDPGetKeyboardToolbarMetrics(void)
 	    forControlEvents:UIControlEventTouchUpInside];
 	[_keys_scrollview addSubview:btn];
 	[_key_buttons addObject:btn];
+	return btn;
 }
 
 // if the button overflows, display a fade out.

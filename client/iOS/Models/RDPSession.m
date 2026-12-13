@@ -455,6 +455,27 @@ out_free:
 		ios_events_send([self mfi], eventDescriptor);
 }
 
+- (BOOL)sendComposedText:(NSString *)text
+{
+	mfInfo *mfi = [self mfi];
+	if (mfi->connection_state != TSXConnectionConnected || [text length] == 0)
+		return NO;
+
+	// Small chunks keep each archived event well below the input pipe's size limit.
+	for (NSUInteger offset = 0; offset < [text length];)
+	{
+		NSUInteger count = MIN((NSUInteger)64, [text length] - offset);
+		if (offset + count < [text length] && CFStringIsSurrogateHighCharacter([text characterAtIndex:offset + count - 1]))
+			count--;
+		NSString *chunk = [text substringWithRange:NSMakeRange(offset, count)];
+		if (!ios_events_send(mfi, @{ @"type" : @"composedText", @"text" : chunk }))
+			return NO;
+		offset += count;
+	}
+
+	return YES;
+}
+
 - (void)sendClipboardHasText:(BOOL)hasText
 {
 	// not sendInputEvent: the first check runs in sessionDidConnect, before the state is

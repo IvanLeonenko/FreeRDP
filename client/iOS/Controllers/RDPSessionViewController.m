@@ -73,6 +73,105 @@
 
 @end
 
+@interface RDPComposeViewController : UIViewController <UITextViewDelegate>
+{
+	UITextView *_editor;
+	BOOL (^_sendText)(NSString *);
+}
+- (instancetype)initWithSendText:(BOOL (^)(NSString *))sendText;
+@end
+
+@implementation RDPComposeViewController
+
+- (instancetype)initWithSendText:(BOOL (^)(NSString *))sendText
+{
+	self = [super initWithNibName:nil bundle:nil];
+	if (self)
+		_sendText = [sendText copy];
+	return self;
+}
+
+- (void)dealloc
+{
+	[_sendText release];
+	[super dealloc];
+}
+
+- (void)viewDidLoad
+{
+	[super viewDidLoad];
+	[self setTitle:NSLocalizedString(@"Compose and Send", nil)];
+	[[self view] setBackgroundColor:[UIColor systemBackgroundColor]];
+	[[self navigationItem] setLeftBarButtonItem:[[[UIBarButtonItem alloc]
+	    initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
+	                         target:self
+	                         action:@selector(cancel)] autorelease]];
+	UIBarButtonItem *send = [[[UIBarButtonItem alloc]
+	    initWithTitle:NSLocalizedString(@"Send", nil)
+	            style:UIBarButtonItemStyleDone
+	           target:self
+	           action:@selector(send)] autorelease];
+	[send setEnabled:NO];
+	[[self navigationItem] setRightBarButtonItem:send];
+
+	_editor = [[[UITextView alloc] initWithFrame:CGRectZero] autorelease];
+	[_editor setFont:[UIFont preferredFontForTextStyle:UIFontTextStyleBody]];
+	[_editor setAdjustsFontForContentSizeCategory:YES];
+	[_editor setAccessibilityLabel:NSLocalizedString(@"Text to send to the remote desktop", nil)];
+	[_editor setDelegate:self];
+	[_editor setTranslatesAutoresizingMaskIntoConstraints:NO];
+	[[self view] addSubview:_editor];
+
+	UILayoutGuide *safeArea = [[self view] safeAreaLayoutGuide];
+	[NSLayoutConstraint activateConstraints:@[
+		[[_editor topAnchor] constraintEqualToAnchor:[safeArea topAnchor] constant:12.0],
+		[[_editor leadingAnchor] constraintEqualToAnchor:[safeArea leadingAnchor] constant:16.0],
+		[[_editor trailingAnchor] constraintEqualToAnchor:[safeArea trailingAnchor] constant:-16.0],
+		[[_editor bottomAnchor] constraintEqualToAnchor:[[[self view] keyboardLayoutGuide] topAnchor]
+		                                    constant:-12.0]
+	]];
+}
+
+- (void)viewDidAppear:(BOOL)animated
+{
+	[super viewDidAppear:animated];
+	[_editor becomeFirstResponder];
+}
+
+- (void)textViewDidChange:(UITextView *)textView
+{
+	[[[self navigationItem] rightBarButtonItem] setEnabled:[[textView text] length] > 0];
+}
+
+- (void)cancel
+{
+	[self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)send
+{
+	[_editor unmarkText];
+	NSString *text = [_editor text];
+	if ([text length] == 0)
+		return;
+	if (_sendText(text))
+	{
+		[self dismissViewControllerAnimated:YES completion:nil];
+		return;
+	}
+
+	UIAlertController *alert = [UIAlertController
+	    alertControllerWithTitle:NSLocalizedString(@"Couldn’t Send Text", nil)
+	                     message:NSLocalizedString(@"Check the remote connection and confirm what arrived before retrying.", nil)
+	              preferredStyle:UIAlertControllerStyleAlert];
+	[alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", nil)
+	                                         style:UIAlertActionStyleDefault
+	                                       handler:nil]];
+	[self presentViewController:alert animated:YES completion:nil];
+}
+
+@end
+
 @implementation RDPSessionViewController
 
 #pragma mark class methods
@@ -889,6 +988,33 @@
 {
 	[self commitTextInput];
 	[[RDPKeyboard getSharedRDPKeyboard] sendEscapeKeyStroke];
+}
+
+- (IBAction)pressRemoteBackspace:(id)sender
+{
+	[self commitTextInput];
+	[[RDPKeyboard getSharedRDPKeyboard] sendBackspaceKeyStroke];
+}
+
+- (IBAction)showCompose:(id)sender
+{
+	if ([self presentedViewController])
+		return;
+
+	[self commitTextInput];
+	[[RDPKeyboard getSharedRDPKeyboard] reset];
+	[_dummy_textfield resignFirstResponder];
+
+	RDPSession *session = _session;
+	RDPComposeViewController *compose = [[[RDPComposeViewController alloc]
+	    initWithSendText:^BOOL(NSString *text) {
+		    return [session sendComposedText:text];
+	    }] autorelease];
+	UINavigationController *navigation = [[[UINavigationController alloc]
+	    initWithRootViewController:compose] autorelease];
+	[navigation setModalPresentationStyle:UIModalPresentationPageSheet];
+	[navigation setModalInPresentation:YES];
+	[self presentViewController:navigation animated:YES completion:nil];
 }
 
 - (IBAction)pressDeleteKey:(id)sender

@@ -108,6 +108,7 @@ extern NSString *TSXSessionDidFailToConnectNotification;
 
 // send input event to the server
 - (void)sendInputEvent:(NSDictionary *)event;
+- (BOOL)sendComposedText:(NSString *)text;
 
 // tell the server whether the local clipboard has text
 - (void)sendClipboardHasText:(BOOL)hasText;

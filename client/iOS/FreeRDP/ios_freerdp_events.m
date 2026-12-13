@@ -101,6 +101,20 @@ static BOOL ios_events_handle_event(mfInfo *mfi, NSDictionary *event_description
 			NSLog(@"%s: doesn't know how to send keyboard input with subtype %@", __func__,
 			      [event_description objectForKey:@"subtype"]);
 	}
+	else if ([event_type isEqualToString:@"composedText"])
+	{
+		NSString *text = [event_description objectForKey:@"text"];
+		for (NSUInteger index = 0; index < [text length]; index++)
+		{
+			UINT16 character = [text characterAtIndex:index];
+			if (!freerdp_input_send_unicode_keyboard_event(input, 0, character) ||
+			    !freerdp_input_send_unicode_keyboard_event(input, KBD_FLAGS_RELEASE, character))
+			{
+				NSLog(@"%s: Could not send composed text.", __func__);
+				break;
+			}
+		}
+	}
 	else if ([event_type isEqualToString:@"clipboard"])
 	{
 		mfContext *afc = mfi->context;
